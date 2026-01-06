@@ -7,6 +7,7 @@ import { ResultCard } from './components/ResultCard';
 import { HistoryRow } from './components/HistoryRow';
 import { Toast } from './components/Toast';
 import { Paper, ProcessState } from './types';
+import { smartClusterPapers } from './utils/aiClustering';
 
 const N8N_WEBHOOK_URL = import.meta.env.VITE_N8N_WEBHOOK_URL || 'http://localhost:5678/webhook-test/buscar-papers';
 
@@ -16,7 +17,7 @@ const App: React.FC = () => {
   const [results, setResults] = useState<Paper[]>([]);
   const [history, setHistory] = useState<Paper[]>([]);
   const [favorites, setFavorites] = useState<Paper[]>([]);
-  const [activeTab, setActiveTab] = useState<'search' | 'history' | 'favorites'>('search');
+  const [activeTab, setActiveTab] = useState<'search' | 'history' | 'favorites' | 'folders'>('search');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Cargar datos persistentes
@@ -137,21 +138,18 @@ const App: React.FC = () => {
           title: item.titulo,
           pdfUrl: item.link,
           score: item.score,
-          difficulty: item.nivel // Prioridad al nivel estructurado si existe
+          difficulty: item.nivel
         }));
 
       } else {
         const rawJson = await response.json();
         let dataArray: any[] = [];
 
-        // Estrategia 1: Es un array directo
         if (Array.isArray(rawJson)) {
           dataArray = rawJson;
         }
-        // Estrategia 2: Es un objeto con 'output' que contiene JSON en markdown
         else if (rawJson.output && typeof rawJson.output === 'string') {
           const text = rawJson.output;
-          // Buscamos bloque json ```json ... ```
           const jsonMatch = text.match(/```json\s*([\s\S]*?)\s*```/);
 
           if (jsonMatch) {
@@ -159,35 +157,28 @@ const App: React.FC = () => {
               dataArray = JSON.parse(jsonMatch[1]);
             } catch (e) {
               console.error("Fallo al parsear JSON embebido:", e);
-              // Fallback: Si falla, tal vez es solo texto formateado, lo pasamos como item único
               dataArray = [text];
             }
           } else {
-            // No hay bloque JSON explícito, ¿quizás es un array JSON sin md?
             try {
-              // Intentamos parsear todo el string como JSON por si acaso
               const possibleJson = JSON.parse(text);
               dataArray = Array.isArray(possibleJson) ? possibleJson : [text];
             } catch {
-              // Definitivamente es texto plano/markdown
               dataArray = [text];
             }
           }
         }
-        // Estrategia 3: Fallback genérico
         else {
           dataArray = [rawJson];
         }
 
         newResults = dataArray.map((item: any) => {
-          // Si es string (fallbacks), usamos el parser de texto completo
           if (typeof item === 'string') return parseStudySheet(item);
 
-          // Si es el objeto estructurado (Estrategia exitosa)
           if (item.titulo && item.ficha_tecnica) {
             const parsedDetails = parseStudySheet(item.ficha_tecnica);
             return {
-              ...parsedDetails, // Rellenamos con lo que saquemos del MD
+              ...parsedDetails,
               id: item.link || Math.random().toString(36).substr(2, 9),
               title: item.titulo,
               pdfUrl: item.link,
@@ -196,7 +187,6 @@ const App: React.FC = () => {
             };
           }
 
-          // Último recurso: intentar stringify y parsear
           return parseStudySheet(JSON.stringify(item));
         });
       }
@@ -215,6 +205,46 @@ const App: React.FC = () => {
   }, [query]);
 
   const renderContent = () => {
+    if (activeTab === 'folders') {
+      const allPapers = [...history, ...favorites].filter((v, i, a) => a.findIndex(t => (t.id === v.id)) === i);
+      const clusters = smartClusterPapers(allPapers);
+
+      if (clusters.length === 0) {
+        return (
+          <div className="text-center py-20 glass rounded-[2.5rem] border-white/5 opacity-60">
+            <p className="text-slate-400">Interactúa con más papers para que la IA pueda detectar patrones y crear carpetas.</p>
+          </div>
+        )
+      }
+
+      return (
+        <div className="grid grid-cols-1 gap-8 animate-[fadeIn_0.5s_ease-out_forwards]">
+          {clusters.map((cluster) => (
+            <div key={cluster.id} className="glass p-8 rounded-[2rem] border-white/5">
+              <div className="flex items-center gap-4 mb-6">
+                <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 flex items-center justify-center text-2xl text-indigo-400">
+                  📂
+                </div>
+                <div>
+                  <h3 className="text-xl font-bold text-white">{cluster.name}</h3>
+                  <span className="text-xs text-slate-500 font-mono uppercase tracking-widest">{cluster.papers.length} Documentos Relacionados</span>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {cluster.papers.map((p, idx) => (
+                  <div key={idx} onClick={() => { setResults([p]); setActiveTab('search'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="cursor-pointer p-4 rounded-xl bg-white/[0.02] hover:bg-white/[0.05] border border-white/5 flex items-center justify-between group transition-all">
+                    <span className="text-sm text-slate-300 font-medium group-hover:text-white truncate">{p.title}</span>
+                    <span className="text-xs text-indigo-400 opacity-0 group-hover:opacity-100 transition-opacity">Ver &rarr;</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
     const list = activeTab === 'search' ? results : activeTab === 'history' ? history : favorites;
 
     if (list.length === 0) {
@@ -291,7 +321,8 @@ const App: React.FC = () => {
             {[
               { id: 'search', label: 'Resultados', icon: '🔍' },
               { id: 'history', label: 'Historial', icon: '🕒' },
-              { id: 'favorites', label: 'Favoritos', icon: '❤️' }
+              { id: 'favorites', label: 'Favoritos', icon: '❤️' },
+              { id: 'folders', label: 'Carpetas IA', icon: '📂' }
             ].map((tab) => (
               <button
                 key={tab.id}
