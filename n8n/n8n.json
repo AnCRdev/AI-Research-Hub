@@ -1,0 +1,462 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "https://export.arxiv.org/api/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "search_query",
+              "value": "={{ $json.output }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {}
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "e6f443d9-9456-4f30-9770-2d2623997ab1",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        0
+      ],
+      "id": "15ae3df2-d8b4-418c-bf5f-5f1f2e7dc388",
+      "name": "XML"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Obtenemos el objeto raíz\nconst root = items[0].json;\n\n// 2. Buscamos 'entry' de forma segura. \n// A veces está dentro de 'feed', a veces está directo en la raíz.\nlet entriesData = (root.feed && root.feed.entry) ? root.feed.entry : root.entry;\n\n// 3. ¡Protección contra búsquedas vacías! \n// Si no hay resultados, devolvemos una lista vacía en lugar de romper el flujo.\nif (!entriesData) {\n  return []; \n}\n\n// 4. Normalizamos a Array (Si arXiv devuelve solo 1 paper, lo convierte en objeto, no lista)\nconst papers = Array.isArray(entriesData) ? entriesData : [entriesData];\n\n// 5. Mapeamos los datos limpios\nreturn papers.map((paper, index) => {\n  return {\n    json: {\n      id: index + 1,\n      titulo: paper.title,\n      resumen: paper.summary, // En arXiv se llama 'summary'\n      link: paper.id          // El link suele venir en el campo 'id'\n    }\n  }\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        0
+      ],
+      "id": "5ab924ca-8f78-4e8d-b474-8db4d07b00b2",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        368,
+        0
+      ],
+      "id": "ed353d11-6160-408b-89a9-594395cccde7",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Actúa como un Auditor de Datos Estricto.\nTu ÚNICO objetivo es filtrar la lista de entrada.\n\nCONTEXTO DE BÚSQUEDA:\n\"{{ $('AI Agent2').item.json.output }}\"\n\nDATOS A ANALIZAR (LISTA DE ENTRADA):\n{{ JSON.stringify($json.data) }}\n\nINSTRUCCIONES CRÍTICAS:\n1. Revisa SOLO los papers que ves en \"DATOS A ANALIZAR\".\n2. Si un paper de la lista coincide con el \"CONTEXTO DE BÚSQUEDA\", guárdalo.\n3. Si la lista se acaba, TERMINA.\n4. ⛔ PROHIBIDO INVENTAR: No agregues papers externos. No uses \"example.com\". Si solo encuentras 1 paper útil, devuelve solo 1. Si no encuentras ninguno, devuelve un array vacío [].\n\nSALIDA OBLIGATORIA:\nDevuelve un JSON Array limpio con los objetos seleccionados.\nMantén EXACTAMENTE las mismas claves que la entrada: \"titulo\", \"resumen\", \"link\".",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        560,
+        0
+      ],
+      "id": "eb71937f-da23-40fd-93d3-12f03a4f9664",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-flash-latest",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        400,
+        288
+      ],
+      "id": "913f2ec0-1d42-4676-97fd-27ed14521be8",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "3aycGi40FIMDqqcn",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Validación de seguridad: Verificar que hay datos\nif (!items.length || !items[0].json.output) {\n  throw new Error(\"El Agente IA no devolvió ninguna respuesta (output vacío).\");\n}\n\nlet textoIA = items[0].json.output;\n\n// 🛡️ CORRECCIÓN CLAVE: Eliminamos la \"basura\" que confunde al código\n// Si la IA escribió \"[object Object]\" por error, lo borramos para buscar el JSON real.\ntextoIA = textoIA.replace(/\\[object Object\\]/g, \"\");\n\n// 2. Buscamos DONDE empieza el Array '[' y dónde termina ']'\nconst jsonMatch = textoIA.match(/\\[[\\s\\S]*\\]/);\n\nif (!jsonMatch) {\n  throw new Error(\"No encontré ningún JSON válido. La IA respondió: \" + textoIA);\n}\n\n// 3. Limpiamos y Parseamos\nconst jsonLimpio = jsonMatch[0];\nlet papersGanadores = [];\n\ntry {\n  papersGanadores = JSON.parse(jsonLimpio);\n} catch (error) {\n  throw new Error(\"Error al leer el JSON: \" + error.message);\n}\n\n// 4. Devolvemos los items separados\nreturn papersGanadores.map(paper => ({\n  json: paper\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "62f63cf5-6ed2-450c-94e6-a6018abf6e18",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Actúa como un Profesor Universitario y Curador de Contenido Experto.\nTu objetivo es crear una \"Ruta de Estudio Progresiva\" seleccionando EXACTAMENTE 3 papers de la lista proporcionada.\n\nINSTRUCCIONES DE SELECCIÓN:\n1. Analiza todos los papers de la lista de entrada.\n2. Selecciona UNO para cada categoría:\n   - 🟢 NIVEL BÁSICO: Introductorio, generalista o fácil de leer.\n   - 🟡 NIVEL MEDIO: Conceptos técnicos intermedios o casos de uso.\n   - 🔴 NIVEL AVANZADO: Altamente técnico, matemático o disruptivo.\n3. Ignora el resto de los papers.\n\nSALIDA OBLIGATORIA:\nGenera un JSON Array con exactamente 3 objetos (los seleccionados).\nCada objeto debe tener esta estructura exacta:\n{\n  \"titulo\": \"Título del Paper\",\n  \"link\": \"Enlace original del paper\",\n  \"nivel\": \"Básico/Medio/Avanzado\",\n  \"score\": 90,\n  \"ficha_tecnica\": \"Aquí pones el texto Markdown con la ficha de estudio...\"\n}\n\nDETALLE DE LA FICHA TÉCNICA (Markdown dentro del JSON):\nDebe incluir:\n1. 🧠 Dificultad (Bajo/Medio/Alto)\n2. 🎯 Score (0-100)\n3. 📚 Requisitos Previos\n4. 💡 ¿Por qué leerlo? (Resumen en 1 frase)\n5. 🔗 Acceso: [Link]\n\nLISTA DE PAPERS A ANALIZAR:\n{{ JSON.stringify($('Aggregate1').item.json.papers) }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        1296,
+        0
+      ],
+      "id": "6f71a33e-3f2a-4110-8c8d-9e4a48a5c357",
+      "name": "AI Agent1"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        224
+      ],
+      "id": "aa7ac17f-96b5-474c-bcbb-6b3651567565",
+      "name": "Google Gemini Chat Model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "3aycGi40FIMDqqcn",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Tu único trabajo es traducir la petición del usuario a un formato de búsqueda para la API de arXiv.\n1. Traduce los conceptos clave al INGLÉS.\n2. Usa el formato: all:termino1 AND all:termino2\n3. NO expliques nada. Solo devuelve el código de búsqueda.\n\n{{ $json.body.pregunta }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        -528,
+        0
+      ],
+      "id": "35b962f0-2bd2-4b26-ac92-5acf45539736",
+      "name": "AI Agent2"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -656,
+        256
+      ],
+      "id": "b0833332-fce6-4885-a58f-dd98bd30545a",
+      "name": "Google Gemini Chat Model2",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "3aycGi40FIMDqqcn",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "databaseId": {
+          "__rl": true,
+          "value": "2cee0a59-03c4-806d-8c8d-c38e041977ee",
+          "mode": "list",
+          "cachedResultName": "Biblioteca de Papers",
+          "cachedResultUrl": "https://www.notion.so/2cee0a5903c4806d8c8dc38e041977ee"
+        },
+        "title": "={{ $json.titulo }}",
+        "simple": "=",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Link|url",
+              "urlValue": "={{ $json.link }}"
+            },
+            {
+              "key": "Fecha|date",
+              "date": "={{ $now }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        2096,
+        464
+      ],
+      "id": "cfca8a2e-59ae-4ca2-916d-b8663bef607d",
+      "name": "Create a database page",
+      "credentials": {
+        "notionApi": {
+          "id": "MOtJughZCHP9xZwj",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "buscar-papers",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -736,
+        0
+      ],
+      "id": "03cc60f7-d4ca-491f-aa0b-534379afb2b5",
+      "name": "Webhook",
+      "webhookId": "075d1235-2d7c-4562-bc81-cbe13c3ed07f"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"output\": $('AI Agent1').item.json.output } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1600,
+        -272
+      ],
+      "id": "bcdd696f-e443-42e6-9306-a9a92e9f96ab",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "papers",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1088,
+        0
+      ],
+      "id": "1bd578c2-f3aa-4736-ab77-2f6afca91ea8",
+      "name": "Aggregate1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Obtener la respuesta de la IA\nlet aiOutput = items[0].json.output;\n\n// 2. ALGORITMO DE EXTRACCIÓN (Bisturí):\n// Buscamos dónde empieza el corchete '[' y dónde termina ']'\n// Esto ignora automáticamente el \"¡Excelente!...\" y cualquier texto final.\nconst jsonMatch = aiOutput.match(/\\[[\\s\\S]*\\]/);\n\nif (!jsonMatch) {\n  throw new Error(\"No encontré la lista de papers en la respuesta de la IA.\");\n}\n\n// 3. PARSING\n// Convertimos solo la parte limpia encontrada\nlet papersArray = [];\ntry {\n  papersArray = JSON.parse(jsonMatch[0]);\n} catch (e) {\n  throw new Error(\"El JSON encontrado tiene errores de formato: \" + e.message);\n}\n\n// 4. MAPEO PARA NOTION\n// Separamos la lista en 3 items individuales para que Notion cree 3 filas\nreturn papersArray.map(paper => {\n  return {\n    json: {\n      titulo: paper.titulo,\n      nivel: paper.nivel,           // \"Básico\", \"Medio\", etc.\n      score: paper.score,           // 90\n      resumen: paper.ficha_tecnica, // El texto largo de la ficha\n      link: paper.link\n    }\n  }\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1648,
+        464
+      ],
+      "id": "666b2c2b-baba-41cd-b9f5-aa0023b7bdd6",
+      "name": "Code in JavaScript2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "XML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "XML": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Aggregate1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent2": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate1": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Create a database page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "f98246ba-fe03-43c1-9bc4-9b1bb3c38718",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "fb84bf081425735714b35756125b3d6520e80143f3ccdcea4ad0bb19f0c57182"
+  },
+  "id": "z41NyVkABVa9j1nF",
+  "tags": []
+}
